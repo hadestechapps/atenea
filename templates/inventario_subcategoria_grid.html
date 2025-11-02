@@ -1,0 +1,20 @@
+
+{% extends "base.html" %}
+{% block content %}
+<h2>Productos en {{ categoria }} / {{ subcategoria }}</h2>
+<div class="row">
+  {% for p in productos %}
+  <div class="col-md-3 mb-4">
+    <div class="card h-100 shadow-sm">
+      {% if p.image_url %}<img src="{{ p.image_url }}" class="card-img-top">{% endif %}
+      <div class="card-body">
+        <h5 class="card-title">{{ p.nombre }}</h5>
+        <p class="card-text">{{ p.descripcion }}</p>
+        <p><b>Stock:</b> {{ stock_map[p.id] }}</p>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+<a href="{{ url_for('inventario_subcategorias', categoria=categoria) }}" class="btn btn-secondary mt-3">← Volver a subcategorías</a>
+{% endblock %}

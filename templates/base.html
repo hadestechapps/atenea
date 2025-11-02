@@ -4,8 +4,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Supermercado{% endblock %}</title>
+  <title>{% block title %}Atenea Web{% endblock %}</title>
+
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+
+  <!-- Bootstrap Icons -->
+  <link rel="stylesheet"
+        href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+
+  
   <style>
   :root {
     --splash-bg: #0b1220;
@@ -89,9 +96,11 @@
   <div class="app-splash-card">
     <div class="app-splash-logo" aria-hidden="true">
       <!-- Pon tu logo en /static/logo.svg (o PNG). Si no, queda el fallback -->
-      <img src="{{ url_for('static', filename='logo.svg') }}" alt="" onerror="this.parentElement.textContent='HT'; this.remove();" />
+     <img src="https://i.postimg.cc/KYP2HFy6/Pagkaki-Full.png" 
+     alt="Logo" 
+     height="36">
     </div>
-    <div class="app-splash-title">Hades Tech · Inventario</div>
+    <div class="app-splash-title">Atenea Web · Inventario.Sistema</div>
     <div class="app-splash-sub">Cargando…</div>
     <div class="app-spinner" aria-hidden="true"></div>
   </div>
@@ -99,7 +108,11 @@
 
 <nav class="navbar navbar-expand-lg bg-white">
   <div class="container-fluid">
-    <a class="navbar-brand" href="{{ url_for('home') }}">🏪 Supermercado</a>
+   <a class="navbar-brand d-flex align-items-center" href="{{ url_for('home') }}">
+  <img src="https://i.postimg.cc/KYP2HFy6/Pagkaki-Full.png"
+       alt="Supermercado" height="76" class="me-2">
+</a>
+
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#nav">
       <span class="navbar-toggler-icon"></span>
     </button>
@@ -111,6 +124,9 @@
         <li class="nav-item"><a class="nav-link" href="{{ url_for('inventario') }}">Inventario</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('inventario_categorias') }}">Categorías</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('educacion_list') }}">Educación</a></li>
+        <li class="nav-item"><a class="nav-link" href="{{ url_for('nightboards.board') }}">Comandas nocturnas</a></li>
+        
+  <li></li><a class="nav-link" href="{{ url_for('picklist_upload') }}">Pick List</a></li>
         {% if current_user.role in ['admin','bodeguero'] %}
         <li class="nav-item"><a class="nav-link" href="{{ url_for('admin_dashboard') }}">Admin</a></li>
         {% endif %}
@@ -126,6 +142,7 @@
       </div>
     </div>
   </div>
+ 
 </nav>
 
 <main class="container py-3">
@@ -142,14 +159,39 @@
   {% block content %}{% endblock %}
 </main>
 
-<div class="fixed-bottom-bar">
-  <a class="btn btn-light" href="{{ url_for('home') }}">Inicio</a>
-  <a class="btn btn-light" href="{{ url_for('buscar') }}">Buscar</a>
-  <a class="btn btn-primary" href="{{ url_for('comanda_nueva') }}">Pedir</a>
-  {% if current_user.is_authenticated and current_user.role in ['admin','bodeguero'] %}
-  <a class="btn btn-light" href="{{ url_for('admin_dashboard') }}">Admin</a>
-  {% endif %}
-</div>
+<!-- Barra inferior fija con íconos -->
+<nav class="navbar fixed-bottom bg-light border-top py-1">
+  <div class="container-fluid d-flex justify-content-around text-center">
+
+    <!-- HOME -->
+    <a href="{{ url_for('home') }}" class="text-dark text-decoration-none">
+      <i class="bi bi-house-door fs-4 d-block"></i>
+      <small>Inicio</small>
+    </a>
+
+    <!-- BUSCAR -->
+    <a href="{{ url_for('buscar') }}" class="text-dark text-decoration-none">
+      <i class="bi bi-search fs-4 d-block"></i>
+      <small>Buscar</small>
+    </a>
+
+    <!-- SOLICITAR -->
+    <a href="{{ url_for('comanda_nueva') }}" class="text-primary text-decoration-none">
+      <i class="bi bi-cart-plus fs-4 d-block"></i>
+      <small>Solicitar</small>
+    </a>
+
+    <!-- ADMIN (solo si está logueado como admin o bodeguero) -->
+    {% if current_user.is_authenticated and current_user.role in ['admin','bodeguero'] %}
+      <a href="{{ url_for('admin_dashboard') }}" class="text-dark text-decoration-none">
+        <i class="bi bi-gear fs-4 d-block"></i>
+        <small>Admin</small>
+      </a>
+    {% endif %}
+
+  </div>
+</nav>
+
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 {% block scripts %}{% endblock %}

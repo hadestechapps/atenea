@@ -3,26 +3,47 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h3>Categorías</h3>
-  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('inventario') }}">Ver listado</a>
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('inventario') }}">Ver listado completo</a>
 </div>
 
 <div class="row g-3">
   {% for c in categorias %}
-  <div class="col-6 col-md-4 col-lg-3">
-    <a class="text-decoration-none" href="{{ url_for('inventario_por_categoria', categoria=c.nombre) }}">
-      <div class="card h-100">
-        {% if c.imagen %}
-          <img src="{{ c.imagen }}" class="card-img-top" style="object-fit:cover;height:160px">
-        {% else %}
-          <div class="d-flex align-items-center justify-content-center bg-light" style="height:160px">Sin imagen</div>
-        {% endif %}
-        <div class="card-body">
-          <div class="fw-bold">{{ c.nombre }}</div>
-          <div class="text-muted small">{{ c.total }} productos</div>
+    <div class="col-6 col-md-4 col-lg-3">
+      <!-- Enlace que hace clic en toda la tarjeta -->
+      <a href="{{ url_for('inventario_subcategorias', categoria=c.nombre) }}" 
+         class="text-decoration-none text-dark">
+        <div class="card h-100 shadow-sm card-hover">
+          {% if c.imagen %}
+            <img src="{{ c.imagen }}" class="card-img-top" style="object-fit:cover;height:160px" alt="{{ c.nombre }}">
+          {% else %}
+            <div class="d-flex align-items-center justify-content-center bg-light" style="height:160px">
+              <span class="text-muted small">Sin imagen</span>
+            </div>
+          {% endif %}
+          <div class="card-body text-center">
+            <div class="fw-bold">{{ c.nombre }}</div>
+            <div class="text-muted small">{{ c.total }} producto(s)</div>
+          </div>
         </div>
+      </a>
+
+      <!-- Botón opcional debajo del card -->
+      <div class="mt-2 d-grid">
+        <a class="btn btn-sm btn-outline-primary"
+           href="{{ url_for('inventario_por_categoria', categoria=c.nombre) }}">
+          Ver todos los productos
+        </a>
       </div>
-    </a>
-  </div>
+    </div>
   {% endfor %}
 </div>
+
+<!-- Pequeño estilo visual al pasar el ratón -->
+<style>
+.card-hover:hover {
+  transform: translateY(-3px);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  box-shadow: 0 0.5rem 1rem rgba(0,0,0,0.1);
+}
+</style>
 {% endblock %}

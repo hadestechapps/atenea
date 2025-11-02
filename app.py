@@ -2,6 +2,117 @@
 import os, json
 from datetime import datetime
 from flask import Flask, render_template, request, redirect, url_for, flash, send_from_directory, jsonify, abort
+
+# === Helpers for flexible JSON import on Editar producto ===
+
+ALLOWED_PRODUCT_FIELDS = {'sku', 'nombre', 'categoria', 'subcategoria', 'comentarios', 'image_url', 'image_file'}
+
+FIELD_ALIASES = {
+    # Imagen → image_url
+    'imagen': 'image_url',
+    'image': 'image_url',
+    'foto': 'image_url',
+    'img': 'image_url',
+    'thumbnail': 'image_url',
+    'main_image': 'image_url',
+    # Categorías → categoria / subcategoria
+    'categorias': 'categoria',
+    'category': 'categoria',
+    'categoria_nombre': 'categoria',
+    'category_name': 'categoria',
+    'categoriaName': 'categoria',
+    'subcategoria': 'subcategoria',
+    'subcategory': 'subcategoria',
+    'sub_category': 'subcategoria',
+    'subCategoria': 'subcategoria',
+    'subCategory': 'subcategoria',
+}
+
+
+def _normalize_product_payload(row: dict) -> dict:
+    """Mapea alias (p.ej. 'imagen') a campos reales del modelo y descarta llaves desconocidas."""
+    row = row or {}
+    data = {}
+    for k, v in row.items():
+        if k is None:
+            continue
+        key = str(k).strip()
+        key = FIELD_ALIASES.get(key, key)  # mapear alias a image_url
+        if key in ALLOWED_PRODUCT_FIELDS:
+            # Limpieza básica de strings vacíos
+            if isinstance(v, str):
+                v = v.strip() or None
+            data[key] = v
+    return data
+
+
+def _json_loads_loose(s):
+    try:
+        return json.loads(s)
+    except Exception:
+        try:
+            fixed = s.replace("'", '"')
+            return json.loads(fixed)
+        except Exception:
+            return None
+
+def _ensure_obj(payload):
+    if isinstance(payload, list):
+        return payload[0] if payload and isinstance(payload[0], dict) else {}
+    return payload if isinstance(payload, dict) else {}
+
+def _dig_first(d, candidates):
+    for path in candidates:
+        cur = d
+        ok = True
+        for part in str(path).split('.'):
+            if isinstance(cur, list) and part.isdigit():
+                idx = int(part)
+                if 0 <= idx < len(cur):
+                    cur = cur[idx]
+                else:
+                    ok = False; break
+            elif isinstance(cur, dict) and part in cur:
+                cur = cur[part]
+            else:
+                ok = False; break
+        if ok:
+            return cur
+    return None
+
+def _extract_from_json(obj):
+    obj = _ensure_obj(obj) or {}
+    image_candidates = [
+        'image_url', 'image', 'imagen', 'foto', 'photo', 'thumbnail', 
+        'main_image', 'img', 'media.url', 'image.url', 'images.0', 'images.0.url', 'pictures.0.url'
+    ]
+    categoria_candidates = ['categoria', 'category', 'categoria_nombre', 'category_name', 'categoriaName']
+    subcat_candidates = ['subcategoria', 'subcategory', 'sub_category', 'subCategoria', 'subCategory']
+
+    image_url = _dig_first(obj, image_candidates)
+    if isinstance(image_url, dict):
+        image_url = _dig_first(image_url, ['url', 'src', 'href'])
+    if isinstance(image_url, list):
+        first = image_url[0] if image_url else None
+        image_url = first.get('url') if isinstance(first, dict) else first
+
+    categoria = _dig_first(obj, categoria_candidates)
+    subcategoria = _dig_first(obj, subcat_candidates)
+
+    image_url = (image_url or '').strip() or None if isinstance(image_url, str) else (str(image_url).strip() or None if image_url is not None else None)
+    categoria = (categoria or '').strip() or None if isinstance(categoria, str) else (str(categoria).strip() or None if categoria is not None else None)
+    subcategoria = (subcategoria or '').strip() or None if isinstance(subcategoria, str) else (str(subcategoria).strip() or None if subcategoria is not None else None)
+
+    return {'image_url': image_url, 'categoria': categoria, 'subcategoria': subcategoria}
+
+
+
+
+
+
+
+# === End helpers ===
+
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager, login_user, logout_user, login_required, current_user, UserMixin
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -28,8 +139,15 @@ app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 app.config['MAX_CONTENT_LENGTH'] = 100 * 1024 * 1024  # 100MB
 
 db = SQLAlchemy(app)
+
+# --- REGISTRAR BLUEPRINT NIGHTBOARDS ---
+from nightboards import nightboards_bp, init_nightboards
+init_nightboards(app, db)  # crea la tabla NightComanda si no existe
+app.register_blueprint(nightboards_bp, url_prefix="/nightboards")
 login_manager = LoginManager(app)
 login_manager.login_view = 'login'
+
+
 
 # ---------------- Models ----------------
 class User(UserMixin, db.Model):
@@ -46,6 +164,7 @@ class Product(db.Model):
     sku = db.Column(db.String(64), unique=True, nullable=False, index=True)
     nombre = db.Column(db.String(200), nullable=False, index=True)
     categoria = db.Column(db.String(100), nullable=True)
+    subcategoria = db.Column(db.String(100), nullable=True) 
     comentarios = db.Column(db.Text, nullable=True)
     image_url = db.Column(db.String(500), nullable=True)  # imagen del producto (URL)
     image_file = db.Column(db.String(255), nullable=True)  # imagen subida
@@ -110,8 +229,8 @@ def load_user(user_id):
     return User.query.get(int(user_id))
 
 def ensure_admin():
-    admin_email = os.environ.get('ADMIN_EMAIL', 'admin@tienda.com')
-    admin_pass = os.environ.get('ADMIN_PASSWORD', 'admin123')
+    admin_email = os.environ.get('ADMIN_EMAIL', 'admin@ian.mx')
+    admin_pass = os.environ.get('ADMIN_PASSWORD', 'adonis')
     admin = User.query.filter_by(email=admin_email).first()
     if not admin:
         admin = User(email=admin_email, role='admin', name='Administrador')
@@ -165,7 +284,7 @@ def upload_wasabi(file_storage, key):
     )
     return f"{WASABI_ENDPOINT.rstrip('/')}/{WASABI_BUCKET}/{key}"
 
-def save_file(file_storage):
+def _save_file_impl(file_storage):
     filename = secure_filename(file_storage.filename or '')
     if not filename:
         return None
@@ -252,10 +371,98 @@ def inventario_categorias():
 @app.route('/inventario/categoria/<path:categoria>')
 @login_required
 def inventario_por_categoria(categoria):
+    # Ya no listamos productos aquí, redirigimos a la vista de subcategorías
+    return redirect(url_for('inventario_subcategorias', categoria=categoria))
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# --- SUBCATEGORÍAS ---
+@app.route('/inventario/categoria/<path:categoria>/subcategorias')
+@login_required
+def inventario_subcategorias(categoria):
     cat = None if categoria == 'Sin categoría' else categoria
-    productos = Product.query.filter_by(categoria=cat).order_by(Product.nombre.asc()).all()
+    # Traer subcategorías distintas dentro de esa categoría
+    rows = db.session.query(Product.subcategoria).filter(Product.categoria == cat).distinct().all()
+    subcats = []
+    for (sub,) in rows:
+        sub_disp = sub or 'Sin subcategoría'
+        # imagen de ejemplo
+        p = Product.query.filter_by(categoria=cat, subcategoria=sub).order_by(Product.created_at.desc()).first()
+        img = None
+        if p:
+            if p.image_url:
+                img = p.image_url
+            elif p.image_file:
+                img = url_for('uploaded_file', filename=p.image_file) if not str(p.image_file).startswith('http') else p.image_file
+        total = Product.query.filter_by(categoria=cat, subcategoria=sub).count()
+        subcats.append({"nombre": sub_disp, "imagen": img, "total": total, "categoria": categoria})
+    return render_template('inventario_subcategorias.html', categoria=categoria, subcategorias=subcats)
+
+
+@app.route('/inventario/categoria/<path:categoria>/<path:subcategoria>')
+@login_required
+def inventario_por_subcategoria(categoria, subcategoria):
+    cat = None if categoria == 'Sin categoría' else categoria
+    sub = None if subcategoria == 'Sin subcategoría' else subcategoria
+    productos = Product.query.filter_by(categoria=cat, subcategoria=sub).order_by(Product.nombre.asc()).all()
     stock_map = {p.id: sum(loc.cantidad for loc in p.locations) for p in productos}
-    return render_template('inventario_categoria_grid.html', categoria=categoria, productos=productos, stock_map=stock_map)
+    return render_template(
+        'inventario_subcategoria_grid.html',
+        categoria=categoria,
+        subcategoria=subcategoria,
+        productos=productos,
+        stock_map=stock_map
+    )
+# --- FIN SUBCATEGORÍAS ---
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 @app.route('/producto/nuevo', methods=['GET','POST'])
 @login_required
 @role_required('admin','bodeguero')
@@ -287,6 +494,33 @@ def producto_nuevo():
 def producto_editar(product_id):
     p = Product.query.get_or_404(product_id)
     if request.method == 'POST':
+
+        # --- JSON import (optional) ---
+        # Accept JSON pasted in textarea 'json_text' or 'json', or uploaded as 'json_file'
+        json_payload = None
+        jt = request.form.get('json_text') or request.form.get('json')
+        if jt:
+            json_payload = _json_loads_loose(jt)
+        if not json_payload:
+            jf = request.files.get('json_file')
+            if jf and jf.filename:
+                try:
+                    json_payload = json.load(jf)
+                except Exception:
+                    try:
+                        json_payload = _json_loads_loose(jf.read().decode('utf-8', 'ignore'))
+                    except Exception:
+                        json_payload = None
+        if json_payload:
+            extracted = _extract_from_json(json_payload)
+            if extracted.get('image_url'):
+                p.image_url = extracted['image_url']
+            if extracted.get('categoria') and extracted.get('subcategoria'):
+                p.categoria = f"{extracted['categoria']} > {extracted['subcategoria']}"
+            elif extracted.get('categoria'):
+                p.categoria = extracted['categoria']
+            elif extracted.get('subcategoria') and not p.categoria:
+                p.categoria = extracted['subcategoria']
         p.nombre = request.form.get('nombre', p.nombre)
         p.categoria = request.form.get('categoria', p.categoria)
         p.comentarios = request.form.get('comentarios', p.comentarios)
@@ -299,6 +533,30 @@ def producto_editar(product_id):
         db.session.commit()
         flash('Producto actualizado', 'success')
     return render_template('producto_form.html', producto=p)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 @app.route('/producto/<int:product_id>/borrar', methods=['POST'])
@@ -374,7 +632,12 @@ def ubicacion_foto_borrar(photo_id):
 def producto_detalle(product_id):
     p = Product.query.get_or_404(product_id)
     stock_total = sum(loc.cantidad for loc in p.locations)
-    return render_template('producto_detalle.html', p=p, stock_total=stock_total)
+    cat = p.categoria or 'Sin categoría'
+    sub = p.subcategoria or 'Sin subcategoría'
+    return render_template('producto_detalle.html',
+                           p=p, stock_total=stock_total,
+                           categoria=cat, subcategoria=sub)
+
 
 # ----------------- Buscador (público) -----------------
 @app.route('/buscar')
@@ -483,7 +746,29 @@ def admin_comanda_entregar(order_id):
     flash('Comanda marcada como ENTREGADA y stock descontado.', 'success')
     return redirect(url_for('admin_comandas'))
 
-# ----------------- Admin: Import CSV/XLS/XLSX -----------------
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# ----------------- Admin: Import CSV/XLS/XLSX/JSON -----------------
 @app.route('/admin/importar', methods=['GET','POST'])
 @login_required
 @role_required('admin','bodeguero')
@@ -492,50 +777,109 @@ def admin_importar():
     if request.method == 'POST':
         f = request.files.get('archivo')
         if not f or not f.filename:
-            flash('Sube un archivo CSV o XLS/XLSX', 'danger'); return redirect(request.url)
+            flash('Sube un archivo CSV, XLS/XLSX o JSON', 'danger')
+            return redirect(request.url)
+
         ext = f.filename.rsplit('.',1)[-1].lower()
+
+        # ---------------- Leer el archivo ----------------
         try:
             if ext == 'csv':
                 df = pd.read_csv(f)
             elif ext == 'xls':
                 df = pd.read_excel(f, engine='xlrd')
-            else:
+            elif ext == 'xlsx':
                 df = pd.read_excel(f, engine='openpyxl')
+            elif ext == 'json':
+                try:
+                    data = json.load(f)
+                except Exception:
+                    f.stream.seek(0)
+                    data = json.loads(f.read().decode('utf-8', 'ignore'))
+                if isinstance(data, dict):
+                    data = [data]
+                df = pd.json_normalize(data, sep='_', max_level=1)
+            else:
+                flash('Formato no soportado. Usa CSV, XLS/XLSX o JSON.', 'danger')
+                return redirect(request.url)
         except Exception as e:
-            flash(f'Error leyendo archivo: {e}', 'danger'); return redirect(request.url)
-        cols = {c.lower().strip(): c for c in df.columns}
-        required = ['sku','nombre']
-        for r in required:
-            if r not in cols:
-                flash(f'Falta columna requerida: {r}', 'danger'); return redirect(request.url)
+            flash(f'Error leyendo archivo: {e}', 'danger')
+            return redirect(request.url)
+
+        # --- Normalizar columnas y mapear alias a columnas reales ---
+        df.columns = [str(c).strip() for c in df.columns]
+        df.rename(columns={
+            'imagen': 'image_url',
+            'image': 'image_url',
+            'foto': 'image_url',
+            'img': 'image_url',
+            'thumbnail': 'image_url',
+            'main_image': 'image_url',
+            'categorias': 'categoria',
+            'category': 'categoria',
+            'categoria_nombre': 'categoria',
+            'category_name': 'categoria',
+            'categoriaName': 'categoria',
+            'subcategoria': 'subcategoria',
+            'subcategory': 'subcategoria',
+            'sub_category': 'subcategoria',
+            'subCategoria': 'subcategoria',
+            'subCategory': 'subcategoria',
+        }, inplace=True)
+
+        # ---------------- Procesar filas ----------------
         for i, row in df.iterrows():
             try:
-                sku = str(row[cols['sku']]).strip()
-                if not sku: continue
-                nombre = str(row[cols['nombre']]).strip()
-                categoria = str(row[cols['categoria']]).strip() if 'categoria' in cols and not pd.isna(row[cols['categoria']]) else None
-                comentarios = str(row[cols['comentarios']]).strip() if 'comentarios' in cols and not pd.isna(row[cols['comentarios']]) else None
+                row_dict_raw = {str(k).strip(): (None if pd.isna(v) else v) for k, v in row.to_dict().items()}
+                if 'titulo' in row_dict_raw and not row_dict_raw.get('nombre'):
+                    row_dict_raw['nombre'] = row_dict_raw.get('titulo')
+
+                data = _normalize_product_payload(row_dict_raw)
+                sku = (str(data.get('sku') or '')).strip()
+                nombre = (str(data.get('nombre') or '')).strip()
+                if not sku or not nombre:
+                    errors.append(f'Fila {i+1}: faltan sku/nombre')
+                    continue
+
                 p = Product.query.filter_by(sku=sku).first()
-                if p:
-                    p.nombre = nombre; p.categoria = categoria; p.comentarios = comentarios; updated += 1
+                if not p:
+                    p = Product(**data)
+                    db.session.add(p)
+                    created += 1
                 else:
-                    p = Product(sku=sku, nombre=nombre, categoria=categoria, comentarios=comentarios); db.session.add(p); created += 1
+                    for k, v in data.items():
+                        setattr(p, k, v)
+                    updated += 1
                 db.session.commit()
-                if any(k in cols for k in ['tipo','pasillo','rack','cantidad']):
-                    tipo = (str(row[cols.get('tipo')]).strip().lower() if 'tipo' in cols and not pd.isna(row[cols.get('tipo')]) else 'piso')
-                    pasillo = str(row[cols.get('pasillo')]).strip() if 'pasillo' in cols and not pd.isna(row[cols.get('pasillo')]) else None
-                    rack = str(row[cols.get('rack')]).strip() if 'rack' in cols and not pd.isna(row[cols.get('rack')]) else None
+
+                if any(c in df.columns for c in ['tipo','pasillo','rack','cantidad']):
+                    tipo = (str(row.get('tipo') or 'piso').strip().lower())
+                    pasillo = (None if pd.isna(row.get('pasillo')) else str(row.get('pasillo')).strip() or None)
+                    rack = (None if pd.isna(row.get('rack')) else str(row.get('rack')).strip() or None)
                     try:
-                        cantidad = int(row[cols.get('cantidad')]) if 'cantidad' in cols and not pd.isna(row[cols.get('cantidad')]) else 0
-                    except Exception: cantidad = 0
+                        cantidad = int(row.get('cantidad')) if not pd.isna(row.get('cantidad')) else 0
+                    except Exception:
+                        cantidad = 0
                     db.session.add(ProductLocation(product=p, tipo=tipo, pasillo=pasillo, rack=rack, cantidad=cantidad))
                     db.session.commit()
+
+            except TypeError as e:
+                errors.append(f'Fila {i+1}: {e}')
+                db.session.rollback()
             except Exception as e:
                 errors.append(f'Fila {i+1}: {e}')
+                db.session.rollback()
+
         flash(f'Importación OK. Creados: {created}, Actualizados: {updated}. Errores: {len(errors)}', 'success')
-        if errors: flash('\n'.join(errors[:5]) + ('\n...' if len(errors)>5 else ''), 'warning')
+        if errors:
+            flash('\n'.join(errors[:5]) + ('\n...' if len(errors)>5 else ''), 'warning')
+
         return redirect(url_for('inventario'))
+
     return render_template('admin_importar.html')
+
+
+
 
 # ----------------- API stock -----------------
 @app.route('/api/stock/<int:product_id>')
@@ -619,6 +963,234 @@ def educacion_list():
 def educacion_detalle(curso_id):
     c = Curso.query.get_or_404(curso_id)
     return render_template('educacion_detalle.html', curso=c)
+
+
+# === PICKLIST & ROUTING HELPERS (AUTO-ADDED) ===
+from collections import defaultdict
+import math
+
+ALLOWED_PICK_EXTS = {'.csv', '.json', '.xlsx', '.xls', '.txt', '.png', '.jpg', '.jpeg', '.pdf'}
+
+def natural_key(s):
+    import re
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(s or ""))]
+
+# Wrapper estable para guardar archivos (usa la versión principal Wasabi/local)
+def save_file(fs):
+    return _save_file_impl(fs)
+
+def _try_json(s):
+    try:
+        return json.loads(s)
+    except Exception:
+        return None
+
+def load_aisle_map():
+    """Carga el planograma (mapa de pasillos) desde la tabla Planograma.contenido (JSON).
+    Estructura sugerida:
+    {
+      "pasillos_order": ["1", "2", "3", "lácteos", "salchiconeria", "refrigeradores"],
+      "sku_to_loc": {"ABC123": {"pasillo":"2", "rack":"A3"}},
+      "categorias": {"lacteos": "bunker lácteos", "salchichoneria": "salchiconeria"},
+      "keywords": {"yogurt": "lácteos", "jamon": "salchiconeria"}
+    }
+    """
+    p = Planograma.query.first()
+    if not p or not p.contenido: 
+        return {}
+    data = _try_json(p.contenido)
+    return data if isinstance(data, dict) else {}
+
+def find_location_for_product(sku=None, nombre=None, categoria=None):
+    """Busca en sistema por SKU; si no hay ubicación, intenta por planograma JSON."""
+    # 1) Sistema (tabla Product/Location)
+    product = None
+    if sku:
+        product = Product.query.filter_by(sku=sku).first()
+    if not product and nombre:
+        product = Product.query.filter(Product.nombre.ilike(f"%{nombre}%")).first()
+    if product and product.locations:
+        # Elegir ubicación priorizando piso > bodega > trastienda
+        priority = {'piso': 0, 'bodega': 1, 'trastienda': 2}
+        loc = sorted(product.locations, key=lambda l: priority.get(l.tipo or '', 9))[0]
+        return {"source": "sistema", "pasillo": loc.pasillo, "rack": loc.rack, "tipo": loc.tipo, "sku": product.sku, "nombre": product.nombre}
+    # 2) Planograma JSON (fallback)
+    amap = load_aisle_map()
+    if amap:
+        if sku and isinstance(amap.get("sku_to_loc"), dict) and sku in amap.get("sku_to_loc"):
+            d = dict(amap["sku_to_loc"][sku]); d.update({"source":"planograma_sku"}); return d
+        # Por categoría o por keywords del nombre
+        if categoria and isinstance(amap.get("categorias"), dict):
+            pas = amap["categorias"].get(str(categoria).lower())
+            if pas: return {"source":"planograma_categoria", "pasillo": pas, "rack": None}
+        if nombre and isinstance(amap.get("keywords"), dict):
+            for kw, pas in amap["keywords"].items():
+                if kw.lower() in nombre.lower():
+                    return {"source":"planograma_keyword", "pasillo": pas, "rack": None}
+    return {"source":"desconocido", "pasillo": None, "rack": None}
+
+def generate_route(items, aisle_order=None):
+    """Ordena items por pasillo/rack para caminar menos.
+    items: list[{'sku','nombre','cantidad','pasillo','rack','order'}]
+    aisle_order: lista opcional de orden deseado, si no, orden natural
+    """
+    # Normalizar pasillo None -> 'zzz'
+    def aisle_sort_key(it):
+        pas = it.get('pasillo') or 'zzz'
+        key = (aisle_order.index(pas) if aisle_order and pas in aisle_order else math.inf, natural_key(pas), natural_key(it.get('rack')))
+        return key
+    return sorted(items, key=aisle_sort_key)
+
+def parse_pick_file_to_items(filepath):
+    """Convierte CSV/JSON/XLSX/TXT en lista de items con campos: sku, nombre, cantidad, order."""
+    ext = os.path.splitext(filepath)[1].lower()
+    items = []
+    try:
+        if ext in ('.csv',):
+            df = pd.read_csv(filepath)
+        elif ext in ('.xlsx', '.xls'):
+            df = pd.read_excel(filepath)
+        elif ext == '.json':
+            data = json.load(open(filepath, 'r', encoding='utf-8'))
+            if isinstance(data, dict) and 'items' in data: data = data['items']
+            df = pd.DataFrame(data)
+        elif ext == '.txt':
+            rows = []
+            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+                for line in f:
+                    line=line.strip()
+                    if not line: continue
+                    # SKU, cantidad, nombre (opcional)
+                    parts = [p.strip() for p in line.split(',')]
+                    sku = parts[0] if parts else ''
+                    cant = int(parts[1]) if len(parts)>1 and parts[1].isdigit() else 1
+                    nombre = parts[2] if len(parts)>2 else None
+                    rows.append({'sku': sku, 'cantidad': cant, 'nombre': nombre})
+            df = pd.DataFrame(rows)
+        else:
+            return []
+        # Normalizar columnas
+        colmap = {c.lower(): c for c in df.columns}
+        def pick(*opts):
+            for o in opts:
+                if o in colmap: return colmap[o]
+            return None
+        sku_col = pick('sku','codigo','código','code','id')
+        name_col = pick('nombre','descripcion','descripción','name','producto')
+        qty_col = pick('cantidad','qty','cantidad_pedida','cant')
+        order_col = pick('orden','order','pedido','id_pedido')
+        if not sku_col and not name_col:
+            # intentar si hay columna 'items' con dicts
+            return df.to_dict('records')
+        for _, row in df.iterrows():
+            items.append({
+                'sku': str(row.get(sku_col) or '').strip(),
+                'nombre': str(row.get(name_col) or '').strip() or None,
+                'cantidad': int(row.get(qty_col) or 1),
+                'order': str(row.get(order_col)).strip() if order_col else None
+            })
+        return items
+    except Exception as e:
+        print("parse_pick_file_to_items error:", e)
+        return []
+
+# === END HELPERS ===
+
+
+
+# === PICKLIST & ROUTING ROUTES (AUTO-ADDED) ===
+@app.route('/picklist', methods=['GET','POST'])
+@login_required
+def picklist_upload():
+    amap = load_aisle_map()
+    if request.method == 'POST':
+        fs = request.files.get('archivo')
+        if not fs or not fs.filename:
+            flash('Sube un archivo de pick list (csv, xlsx, json, txt o imagen/pdf)', 'danger')
+            return redirect(request.url)
+        ext = os.path.splitext(fs.filename)[1].lower()
+        if ext not in ALLOWED_PICK_EXTS:
+            flash('Formato no soportado', 'danger'); return redirect(request.url)
+        filename = save_file(fs)
+        path = os.path.join(UPLOAD_FOLDER, filename)
+        # Si es tabla legible, parsear; si es imagen/pdf, saltar a captura manual
+        if ext in ('.csv','.json','.xlsx','.xls','.txt'):
+            items = parse_pick_file_to_items(path)
+            if not items:
+                flash('No se pudo leer el archivo, intenta otro formato.', 'danger')
+                return redirect(request.url)
+            return redirect(url_for('picklist_preview', fname=filename))
+        else:
+            flash('Archivo guardado. Para imágenes/PDF usa la captura manual abajo.', 'info')
+            return redirect(url_for('picklist_preview', fname=filename))
+    return render_template('picklist_upload.html', aisle_map=amap)
+
+@app.route('/picklist/preview')
+@login_required
+def picklist_preview():
+    fname = request.args.get('fname')
+    path = os.path.join(UPLOAD_FOLDER, fname) if fname else None
+    items = []
+    if path and os.path.exists(path) and os.path.splitext(path)[1].lower() in ('.csv','.json','.xlsx','.xls','.txt'):
+        items = parse_pick_file_to_items(path)
+    return render_template('picklist_preview.html', filename=fname, items=items)
+
+@app.route('/picklist/procesar', methods=['POST'])
+@login_required
+def picklist_procesar():
+    # Accept items from form (JSON)
+    items_raw = request.form.get('items_json','[]')
+    try:
+        items = json.loads(items_raw)
+    except Exception:
+        items = []
+    # Enriquecer cada item con ubicación
+    amap = load_aisle_map()
+    aisle_order = amap.get('pasillos_order') if isinstance(amap.get('pasillos_order'), list) else None
+    enriched = []
+    for it in items:
+        loc = find_location_for_product(it.get('sku'), it.get('nombre'), it.get('categoria'))
+        enriched.append({
+            **it,
+            'pasillo': loc.get('pasillo'),
+            'rack': loc.get('rack'),
+            'source': loc.get('source')
+        })
+    ruta = generate_route(enriched, aisle_order=aisle_order)
+    # Guardar como una comanda (Order) si el usuario lo desea
+    create_order = request.form.get('crear_comanda') == '1'
+    new_order_id = None
+    if create_order:
+        order = Order(requested_by=getattr(current_user,'username', 'usuario'), status='pendiente')
+        db.session.add(order); db.session.commit()
+        for it in ruta:
+            oi = OrderItem(order=order, sku=it.get('sku'), nombre=it.get('nombre') or it.get('sku'), cantidad=int(it.get('cantidad') or 1))
+            db.session.add(oi)
+        db.session.commit()
+        new_order_id = order.id
+    return render_template('ruta_resultado.html', ruta=ruta, order_id=new_order_id, aisle_order=aisle_order)
+
+@app.route('/carro/combinar', methods=['POST'])
+@login_required
+def carro_combinar():
+    """Combina múltiples pedidos en un solo carro."""
+    ids_raw = request.form.get('order_ids','')
+    order_ids = [int(x) for x in re.findall(r"\d+", ids_raw)]
+    if not order_ids:
+        flash('Proporciona IDs de pedidos válidos', 'danger'); return redirect(url_for('inventario'))
+    items = []
+    for oid in order_ids:
+        order = Order.query.get(oid)
+        if not order: continue
+        for it in order.items:
+            loc = find_location_for_product(it.sku, it.nombre, None)
+            items.append({'order': oid, 'sku': it.sku, 'nombre': it.nombre, 'cantidad': it.cantidad, 'pasillo': loc.get('pasillo'), 'rack': loc.get('rack')})
+    amap = load_aisle_map()
+    aisle_order = amap.get('pasillos_order') if isinstance(amap.get('pasillos_order'), list) else None
+    ruta = generate_route(items, aisle_order=aisle_order)
+    return render_template('ruta_resultado.html', ruta=ruta, order_id=None, aisle_order=aisle_order, merge_info=order_ids)
+# === END NEW ROUTES ===
+
 
 if __name__ == '__main__':
     # host=0.0.0.0 para que funcione en servidores remotos

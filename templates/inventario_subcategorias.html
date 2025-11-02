@@ -1,0 +1,86 @@
+{% extends 'base.html' %}
+{% block title %}Subcategorías · {{ categoria }}{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item">
+      <a href="{{ url_for('inventario_categorias') }}">Categorías</a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page">{{ categoria }}</li>
+  </ol>
+</nav>
+
+<div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+  <h3 class="m-0">Subcategorías de {{ categoria }}</h3>
+  <span class="badge text-bg-light">{{ subcategorias|length }} subcategoría(s)</span>
+
+  <div class="ms-auto d-flex gap-2">
+    <input id="filterInput" class="form-control form-control-sm" placeholder="Buscar subcategoría…">
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('inventario_por_categoria', categoria=categoria) }}">
+      Ver todos los productos de {{ categoria }}
+    </a>
+  </div>
+</div>
+
+{% if subcategorias %}
+  <div id="cardsWrap" class="row g-3">
+    {% for sc in subcategorias %}
+      <div class="col-6 col-md-4 col-lg-3 subcat-item" data-name="{{ sc.nombre|lower }}">
+        <div class="card h-100">
+          {% if sc.imagen %}
+            <img src="{{ sc.imagen }}" class="card-img-top" style="object-fit:cover;height:160px" alt="">
+          {% else %}
+            <div class="d-flex align-items-center justify-content-center bg-light" style="height:160px">
+              <span class="text-muted small">Sin imagen</span>
+            </div>
+          {% endif %}
+          <div class="card-body d-flex flex-column">
+            <div class="fw-semibold mb-1">{{ sc.nombre }}</div>
+            <div class="text-muted small mb-3">{{ sc.total }} producto(s)</div>
+            <div class="mt-auto">
+              <a class="btn btn-sm btn-primary w-100"
+                 href="{{ url_for('inventario_por_subcategoria', categoria=sc.categoria, subcategoria=sc.nombre) }}">
+                Ver productos
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+
+  <div id="emptyState" class="text-center text-muted d-none py-5">
+    No se encontraron subcategorías con ese filtro.
+  </div>
+{% else %}
+  <div class="text-center text-muted py-5">
+    <h5 class="mb-2">No hay subcategorías registradas</h5>
+    <p class="mb-3">Puedes importar productos con subcategoría o editar productos para asignarlas.</p>
+    <a class="btn btn-sm btn-primary" href="{{ url_for('inventario_por_categoria', categoria=categoria) }}">
+      Ver todos los productos de {{ categoria }}
+    </a>
+  </div>
+{% endif %}
+
+<script>
+  // Filtro en vivo por nombre de subcategoría
+  const input = document.getElementById('filterInput');
+  const wrap  = document.getElementById('cardsWrap');
+  const empty = document.getElementById('emptyState');
+
+  if (input && wrap) {
+    input.addEventListener('input', () => {
+      const q = (input.value || '').trim().toLowerCase();
+      let visible = 0;
+      wrap.querySelectorAll('.subcat-item').forEach(card => {
+        const name = card.getAttribute('data-name') || '';
+        const show = !q || name.includes(q);
+        card.classList.toggle('d-none', !show);
+        if (show) visible++;
+      });
+      empty.classList.toggle('d-none', visible !== 0);
+    });
+  }
+</script>
+{% endblock %}
